@@ -193,6 +193,7 @@ function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = fals
 function ask(text, yesLabel) { return new Promise(res => { $("confirmText").textContent = text; $("confirmYes").textContent = yesLabel || "확인"; $("confirm").hidden = false; const done = v => { $("confirm").hidden = true; $("confirmYes").onclick = $("confirmNo").onclick = null; res(v); }; $("confirmYes").onclick = () => done(true); $("confirmNo").onclick = () => done(false); }); }
 
 /* ---------- 저장소: 이 기기의 IndexedDB ---------- */
+const APP_VERSION = "5";
 const store = { mode: "loading", persisted: false };
 let visits = [];
 let idb = null;
@@ -451,20 +452,29 @@ async function askGemini(files) {
   if (!key) throw { code: "no_key" };
   const parts = [{ text: SAMPLE_PROMPT }];
   for (const f of files) parts.push({ inline_data: await shrink(f) });
-  let res;
-  try { res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json" } }) }); }
-  catch { throw { code: "network" }; }
-  let j = null; try { j = await res.json(); } catch {}
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
+  const call = async withJson => {
+    const body = { contents: [{ role: "user", parts }] };
+    if (withJson) body.generationConfig = { responseMimeType: "application/json" };
+    let res; try { res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) }); } catch { throw { code: "network" }; }
+    let j = null; try { j = await res.json(); } catch {}
+    return { res, j };
+  };
+  let { res, j } = await call(true);
+  if (res.status === 400 && !/api key/i.test((j && j.error && j.error.message) || "")) ({ res, j } = await call(false)); // 출력 형식 지정을 받지 않는 모델이면 형식 지정 없이 한 번만 다시 요청
   if (!res.ok) {
-    const m = (j && j.error && j.error.message) || "";
-    if (res.status === 429) throw { code: "rate_limited" };
-    if (res.status === 404) throw { code: "bad_model" };
-    if (res.status === 401 || res.status === 403 || /api key/i.test(m)) throw { code: "bad_key" };
-    throw { code: "upstream", status: res.status };
+    const m = String((j && j.error && j.error.message) || "").slice(0, 220), detail = "Google 응답 " + res.status + (m ? ": " + m : "");
+    if (res.status === 429) throw { code: "rate_limited", detail };
+    if (res.status === 404) throw { code: "bad_model", detail };
+    if (res.status === 401 || res.status === 403 || /api key/i.test(m)) throw { code: "bad_key", detail };
+    if (res.status >= 500) throw { code: "busy", detail };
+    throw { code: "upstream", detail };
   }
+  const fb = j && j.promptFeedback && j.promptFeedback.blockReason;
+  if (fb) throw { code: "empty", detail: "Google이 이 사진의 처리를 거절했습니다 (" + String(fb).slice(0, 40) + ")" };
   const text = ((((j && j.candidates) || [])[0] || {}).content || {}).parts;
-  const raw = Array.isArray(text) ? text.map(p => p.text || "").join("") : "";
-  if (!raw.trim()) throw { code: "empty" };
+  const raw = Array.isArray(text) ? text.filter(p => !p.thought).map(p => p.text || "").join("") : "";
+  if (!raw.trim()) throw { code: "empty", detail: "응답에 글자가 없습니다" + (j && j.candidates && j.candidates[0] && j.candidates[0].finishReason ? " (" + String(j.candidates[0].finishReason).slice(0, 40) + ")" : "") };
   try { return JSON.parse(raw); } catch {}
   const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
   try { return JSON.parse(raw.slice(a, b + 1)); } catch { throw { code: "empty" }; }
@@ -495,8 +505,10 @@ async function readPhotos(e) {
       : c === "image_rejected" ? "이 사진은 읽을 수 없습니다. JPG나 PNG 사진으로 다시 골라 주세요."
       : c === "network" ? "Google에 연결하지 못했습니다. 인터넷 연결을 확인하세요."
       : c === "empty" ? "사진 내용을 읽지 못했습니다. 다시 찍거나 직접 입력하세요."
-      : "사진을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.";
-    const s = $("photoStatus"); if (s) s.textContent = msg;
+      : c === "busy" ? "Google 서버가 지금 응답하지 못합니다. 잠시 뒤 다시 시도하세요."
+      : "사진을 읽지 못했습니다.";
+    const extra = (err && err.detail) || (!c && err && err.message ? "앱 오류: " + String(err.message).slice(0, 200) : "");
+    const s = $("photoStatus"); if (s) s.textContent = extra ? msg + " [" + extra + "]" : msg;
   } finally { const l = $("photoLabel"); if (l) { l.style.opacity = ""; l.style.pointerEvents = ""; } }
 }
 $("addVisit").onclick = () => openForm(null);
@@ -555,7 +567,7 @@ function renderSettings() {
     : store.mode === "error" ? "이 브라우저에서는 기록을 저장할 수 없습니다. 사생활 보호 모드를 끄고 다시 열어 주세요." : "기록을 불러오는 중입니다.";
   const last = pref.get(BACKUP_NAME), hasKey = !!pref.get(KEY_NAME);
   $("settingsBody").replaceChildren(
-    sec("저장 위치", "", h("div", { class: "card empty" }, h("b", {}, "기록 " + visits.length + "건"), where)),
+    sec("저장 위치", "앱 버전 " + APP_VERSION, h("div", { class: "card empty" }, h("b", {}, "기록 " + visits.length + "건"), where)),
     sec("백업", last ? "마지막 백업 " + last.slice(0, 10) : "백업한 적 없음", h("p", { class: "hint", style: "margin:0" }, "전체 기록을 파일 하나로 내보내고, 그 파일에서 다시 가져올 수 있습니다. 휴대폰을 바꿀 때도 이 파일로 옮깁니다."),
       h("div", { style: "display:flex;gap:10px" }, h("button", { class: "btn", type: "button", disabled: !visits.length, onclick: exportBackup }, "내보내기"),
         h("label", { class: "btn", style: "text-align:center;cursor:pointer;position:relative" }, "가져오기", h("input", { id: "importInput", type: "file", accept: ".json,application/json", style: "position:absolute;opacity:0;width:1px;height:1px", onchange: importBackup }))),
@@ -575,7 +587,11 @@ $("settingsClose").onclick = () => { $("settingsSheet").hidden = true; };
 /* ---------- 시작 ---------- */
 addEventListener("hashchange", () => { $("view").scrollTop = 0; const s = $("visitSearch"); if (s) s.remove(); render(); });
 render(); initStore();
-if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost") navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  const had = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloaded && $("formSheet").hidden) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
+}
 </script>
 </body>
 </html>
