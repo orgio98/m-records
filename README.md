@@ -36,7 +36,7 @@ Cloudflare Pages나 Netlify를 쓴다면 이 폴더를 그대로 끌어다 올�
 
 무료 등급 키로 보낸 사진은 Google이 서비스 개선에 쓰고 사람이 검토할 수 있습니다. 이를 피하려면 AI Studio에서 결제를 연결해 유료 등급으로 바꾼 키를 쓰세요. 어느 쪽이든 이름과 주민번호가 보이는 부분은 빼고 찍는 것이 좋습니다.
 
-키가 다른 곳에서 쓰이지 않도록 Google Cloud 콘솔의 키 설정에서 "웹사이트 제한"에 앱 주소를 등록하고, API 제한을 Generative Language API로 좁혀 두세요.
+AI Studio의 API Keys 화면에서 키 옆에 Unrestricted 표시가 보이면, 그 표시에서 Add restrictions > Restrict to Gemini API only를 골라 제한을 걸어야 키가 동작합니다. 새로 만든 키는 대부분 처음부터 제한된 상태입니다. 추가로 Google Cloud 콘솔의 키 설정에서 웹사이트 제한에 앱 주소를 등록하면 키가 다른 곳에서 쓰이는 것을 막을 수 있습니다.
 
 사진을 읽지 못하고 "모델 이름을 찾을 수 없습니다"가 나오면, 설정의 모델 이름을 Google 문서의 현재 Flash 모델 이름으로 바꿉니다.
 
