@@ -1,5 +1,5 @@
 // 앱 파일을 기기에 보관해 인터넷이 없어도 열리게 한다. 앱을 고쳐 올릴 때는 VERSION 값을 바꾼다.
-const VERSION = "clinic-notes-v5";
+const VERSION = "clinic-notes-v6";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {

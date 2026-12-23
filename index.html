@@ -193,7 +193,7 @@ function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = fals
 function ask(text, yesLabel) { return new Promise(res => { $("confirmText").textContent = text; $("confirmYes").textContent = yesLabel || "확인"; $("confirm").hidden = false; const done = v => { $("confirm").hidden = true; $("confirmYes").onclick = $("confirmNo").onclick = null; res(v); }; $("confirmYes").onclick = () => done(true); $("confirmNo").onclick = () => done(false); }); }
 
 /* ---------- 저장소: 이 기기의 IndexedDB ---------- */
-const APP_VERSION = "5";
+const APP_VERSION = "6";
 const store = { mode: "loading", persisted: false };
 let visits = [];
 let idb = null;
@@ -447,11 +447,9 @@ async function shrink(file) {
   if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type) || file.size > 4500000) throw { code: "image_rejected" };
   return { mime_type: file.type, data: await toBase64(file) };
 }
-async function askGemini(files) {
-  const key = pref.get(KEY_NAME), model = pref.get(MODEL_NAME) || DEFAULT_MODEL;
-  if (!key) throw { code: "no_key" };
-  const parts = [{ text: SAMPLE_PROMPT }];
-  for (const f of files) parts.push({ inline_data: await shrink(f) });
+const FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
+let lastModel = "";
+async function callModel(model, key, parts) {
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
   const call = async withJson => {
     const body = { contents: [{ role: "user", parts }] };
@@ -460,14 +458,29 @@ async function askGemini(files) {
     let j = null; try { j = await res.json(); } catch {}
     return { res, j };
   };
-  let { res, j } = await call(true);
-  if (res.status === 400 && !/api key/i.test((j && j.error && j.error.message) || "")) ({ res, j } = await call(false)); // 출력 형식 지정을 받지 않는 모델이면 형식 지정 없이 한 번만 다시 요청
+  let out = await call(true);
+  if (out.res.status === 400 && !/api key/i.test((out.j && out.j.error && out.j.error.message) || "")) out = await call(false); // 출력 형식 지정을 받지 않는 모델이면 형식 지정 없이 한 번만 다시 요청
+  return out;
+}
+async function askGemini(files) {
+  const key = pref.get(KEY_NAME), model = pref.get(MODEL_NAME) || DEFAULT_MODEL;
+  if (!key) throw { code: "no_key" };
+  const parts = [{ text: SAMPLE_PROMPT }];
+  for (const f of files) parts.push({ inline_data: await shrink(f) });
+  // 과부하(5xx)면 같은 모델로 한 번 더 시도한 뒤, 다른 안정 모델로 차례로 넘어간다
+  const models = [model, model, ...FALLBACK_MODELS.filter(m => m !== model)];
+  let res, j;
+  for (let i = 0; i < models.length; i++) {
+    if (i === 1) await new Promise(r => setTimeout(r, 1500));
+    ({ res, j } = await callModel(models[i], key, parts));
+    if (res.status < 500) { lastModel = models[i]; break; }
+  }
   if (!res.ok) {
     const m = String((j && j.error && j.error.message) || "").slice(0, 220), detail = "Google 응답 " + res.status + (m ? ": " + m : "");
     if (res.status === 429) throw { code: "rate_limited", detail };
     if (res.status === 404) throw { code: "bad_model", detail };
     if (res.status === 401 || res.status === 403 || /api key/i.test(m)) throw { code: "bad_key", detail };
-    if (res.status >= 500) throw { code: "busy", detail };
+    if (res.status >= 500) throw { code: "busy", detail: detail + " (시도한 모델: " + [...new Set(models)].join(", ") + ")" };
     throw { code: "upstream", detail };
   }
   const fb = j && j.promptFeedback && j.promptFeedback.blockReason;
@@ -496,7 +509,8 @@ async function readPhotos(e) {
     d.meds = d.meds.filter(m => m.name.trim()).concat(meds);
     ui.filled = filled;
     renderForm();
-    $("photoStatus").textContent = filled.length || meds.length ? "약 " + meds.length + "가지와 항목 " + filled.length + "개를 채웠습니다. 틀린 곳이 없는지 확인해 주세요." : "사진에서 읽을 수 있는 내용을 찾지 못했습니다. 글자가 잘 보이게 다시 찍어 보세요.";
+    const swapped = lastModel && lastModel !== (pref.get(MODEL_NAME) || DEFAULT_MODEL) ? " 기본 모델이 응답하지 않아 " + lastModel + " 모델로 읽었습니다." : "";
+    $("photoStatus").textContent = filled.length || meds.length ? "약 " + meds.length + "가지와 항목 " + filled.length + "개를 채웠습니다. 틀린 곳이 없는지 확인해 주세요." + swapped : "사진에서 읽을 수 있는 내용을 찾지 못했습니다. 글자가 잘 보이게 다시 찍어 보세요.";
   } catch (err) {
     const c = err && err.code;
     const msg = c === "bad_key" ? "API 키가 맞지 않습니다. 백업·설정에서 키를 다시 확인하세요."
@@ -505,7 +519,7 @@ async function readPhotos(e) {
       : c === "image_rejected" ? "이 사진은 읽을 수 없습니다. JPG나 PNG 사진으로 다시 골라 주세요."
       : c === "network" ? "Google에 연결하지 못했습니다. 인터넷 연결을 확인하세요."
       : c === "empty" ? "사진 내용을 읽지 못했습니다. 다시 찍거나 직접 입력하세요."
-      : c === "busy" ? "Google 서버가 지금 응답하지 못합니다. 잠시 뒤 다시 시도하세요."
+      : c === "busy" ? "Google 서버가 붐벼 여러 모델로 시도했지만 읽지 못했습니다. 잠시 뒤 다시 시도하세요."
       : "사진을 읽지 못했습니다.";
     const extra = (err && err.detail) || (!c && err && err.message ? "앱 오류: " + String(err.message).slice(0, 200) : "");
     const s = $("photoStatus"); if (s) s.textContent = extra ? msg + " [" + extra + "]" : msg;
