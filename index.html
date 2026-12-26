@@ -100,7 +100,7 @@ h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0}
 .sheet[hidden]{display:none}
 .sheet-top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(12px + env(safe-area-inset-top,0px)) 18px 12px;border-bottom:1px solid var(--line);background:var(--surface)}
 .sheet-top h2{font-size:18px}
-.sheet-body{flex:1;overflow-y:auto;padding:18px 18px 40px;display:flex;flex-direction:column;gap:22px}
+.sheet-body{flex:1;overflow-y:auto;overflow-x:hidden;padding:18px 18px 40px;display:flex;flex-direction:column;gap:22px}
 .sheet-foot{display:flex;gap:10px;padding:12px 18px calc(12px + env(safe-area-inset-bottom,0));border-top:1px solid var(--line);background:var(--surface)}
 .btn{flex:1;border-radius:12px;padding:13px 16px;font-weight:600;border:1px solid var(--line);background:var(--surface)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -110,10 +110,15 @@ h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0}
 .field>label,.field>.lab{font-size:14px;font-weight:600}
 .field input[type=text],.field input[type=date],.field input[type=number],.field textarea{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .field textarea{min-height:72px;resize:vertical}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.field{min-width:0}
+.field input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;max-width:100%;min-height:48px;text-align:left}
+.field input[type=date]::-webkit-date-and-time-value{text-align:left}
+.photo[aria-busy="true"] .pick{opacity:.5;pointer-events:none}
 .hint{font-size:13px;color:var(--muted)}
 .photo{border:1px dashed var(--accent);border-radius:14px;padding:14px;background:var(--accent-soft);display:flex;flex-direction:column;gap:8px}
 .photo .pick{align-self:flex-start;background:var(--accent);color:var(--accent-ink);border-radius:999px;padding:9px 16px;font-weight:600;font-size:15px;cursor:pointer}
+.photo .pick{position:relative}
 .photo input{position:absolute;opacity:0;width:1px;height:1px}
 .photo .pick:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .med{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
@@ -193,11 +198,11 @@ function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = fals
 function ask(text, yesLabel) { return new Promise(res => { $("confirmText").textContent = text; $("confirmYes").textContent = yesLabel || "확인"; $("confirm").hidden = false; const done = v => { $("confirm").hidden = true; $("confirmYes").onclick = $("confirmNo").onclick = null; res(v); }; $("confirmYes").onclick = () => done(true); $("confirmNo").onclick = () => done(false); }); }
 
 /* ---------- 저장소: 이 기기의 IndexedDB ---------- */
-const APP_VERSION = "7";
+const APP_VERSION = "8";
 const store = { mode: "loading", persisted: false };
 let visits = [];
 let idb = null;
-const KEY_NAME = "clinic-gemini-key", MODEL_NAME = "clinic-gemini-model", BACKUP_NAME = "clinic-last-backup", DEFAULT_MODEL = "gemini-3.8-flash";
+const KEY_NAME = "clinic-gemini-key", MODEL_NAME = "clinic-gemini-model", BACKUP_NAME = "clinic-last-backup", DEFAULT_MODEL = "gemini-3.5-flash-lite", LAST_OK_NAME = "clinic-gemini-last-ok";
 const pref = { get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); return true; } catch { return false; } } };
 function openDb() { return new Promise((res, rej) => { const r = indexedDB.open("clinic-notes", 1); r.onupgradeneeded = () => r.result.createObjectStore("visits", { keyPath: "id" }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 function tx(mode, fn) { return new Promise((res, rej) => { const t = idb.transaction("visits", mode); const req = fn(t.objectStore("visits")); t.oncomplete = () => res(req && req.result); t.onerror = t.onabort = () => rej(t.error || { code: "local_full" }); }); }
@@ -235,7 +240,7 @@ const sorted = () => visits.slice().sort((a, b) => (b.date || "").localeCompare(
 
 /* ---------- 화면 ---------- */
 const TABS = ["home", "visits", "meds", "costs"];
-const ui = { tab: "home", q: "", year: "", form: null, editingId: null, detailId: null, filled: [] };
+const ui = { tab: "home", q: "", year: "", form: null, editingId: null, detailId: null, filled: [], medAdd: false, reading: "", photoMsg: { visit: "", med: "" } };
 function currentTab() { const t = location.hash.replace("#", ""); return TABS.includes(t) ? t : "home"; }
 function renderNotice() {
   const n = $("notice"), t = $("noticeText");
@@ -360,7 +365,7 @@ const DEPTS = ["내과", "이비인후과", "정형외과", "피부과", "안과
 const SYMPTOMS = ["기침", "발열", "콧물", "인후통", "두통", "복통", "피부 발진", "허리 통증", "정기 검진"];
 function blankDraft() { return { date: todayStr(), hospital: "", dept: "", doctor: "", symptoms: "", diagnosis: "", memo: "", meds: [], costHospital: "", costPharmacy: "", nextDate: "", nextPurpose: "" }; }
 function openForm(v) {
-  ui.editingId = v ? v.id : null; ui.filled = [];
+  ui.editingId = v ? v.id : null; ui.filled = []; ui.medAdd = false; ui.reading = ""; ui.photoMsg = { visit: "", med: "" };
   ui.form = v ? Object.assign(blankDraft(), JSON.parse(JSON.stringify(v)), { costHospital: v.costHospital || "", costPharmacy: v.costPharmacy || "" }) : blankDraft();
   $("formTitle").textContent = v ? "진료 수정" : "진료 기록";
   $("formSheet").hidden = false; renderForm(); $("formBody").scrollTop = 0;
@@ -395,14 +400,15 @@ function renderForm() {
   const addSymptom = s => { const cur = d.symptoms.split(/[,，、]/).map(x => x.trim()).filter(Boolean); if (!cur.includes(s)) cur.push(s); d.symptoms = cur.join(", "); $("f-symptoms").value = d.symptoms; };
   const setNext = (val) => { d.nextDate = val; $("f-next").value = val; };
   const body = [];
-  body.push(h("div", { class: "photo" },
-    h("strong", {}, "사진에서 읽어오기"),
-    pref.get(KEY_NAME)
-      ? [h("span", { class: "hint" }, "약봉투의 약 목록이나 영수증을 찍으면 약, 금액, 병원 이름을 채웁니다. 사진은 Google로 전송되므로 이름과 주민번호가 보이는 부분은 피해서 찍으세요. 사진은 앱에 저장하지 않습니다."),
-         h("label", { class: "pick", id: "photoLabel" }, "사진 고르기", h("input", { id: "photoInput", type: "file", accept: "image/jpeg,image/png,image/webp,image/heic,image/heif", multiple: true, onchange: readPhotos })),
-         h("span", { class: "hint", id: "photoStatus", role: "status" }, ui.filled.length ? "사진에서 채운 항목에 테두리를 표시했습니다. 확인하고 고쳐 주세요." : "")]
-      : [h("span", { class: "hint" }, "Google API 키를 등록하면 약봉투와 영수증 사진에서 약, 금액, 병원 이름을 읽어 채웁니다. 등록하지 않아도 모든 항목을 직접 입력할 수 있습니다."),
-         h("button", { class: "link", type: "button", style: "align-self:flex-start", onclick: () => { $("settingsSheet").hidden = false; renderSettings(); const k = $("g-key"); if (k) k.focus(); } }, "API 키 등록하기")]));
+  const hasKey = !!pref.get(KEY_NAME);
+  const picker = (kind, text) => h("label", { class: "pick" }, text, h("input", { id: "photo-" + kind, type: "file", accept: "image/jpeg,image/png,image/webp,image/heic,image/heif", multiple: true, disabled: !!ui.reading, onchange: e => readPhotos(e, kind) }));
+  const photoStatus = kind => h("span", { class: "hint", id: "status-" + kind, role: "status" }, ui.photoMsg[kind]);
+  const keyLink = () => h("button", { class: "link", type: "button", style: "align-self:flex-start", onclick: () => { $("settingsSheet").hidden = false; renderSettings(); const k = $("g-key"); if (k) k.focus(); } }, "API 키 등록하기");
+  body.push(h("div", { class: "photo", "aria-busy": String(!!ui.reading) },
+    h("strong", {}, "진료 영수증에서 읽어오기"),
+    hasKey
+      ? [h("span", { class: "hint" }, "병원, 진료과, 진료일, 병원비를 채웁니다. 약 영수증은 아래 처방약의 약 추가에서 따로 읽습니다. 사진은 Google로 전송되므로 이름과 주민번호가 보이는 부분은 피해서 찍으세요. 사진은 앱에 저장하지 않습니다."), picker("visit", "사진 고르기"), photoStatus("visit")]
+      : [h("span", { class: "hint" }, "Google API 키를 등록하면 영수증과 약봉투 사진을 읽어 채웁니다. 등록하지 않아도 모든 항목을 직접 입력할 수 있습니다."), keyLink()]));
   body.push(
     h("div", { class: "two" }, field("f-date", "진료일", "date", { type: "date" }), field("f-dept", "진료과", "dept", { list: "dl-dept", placeholder: "선택 또는 입력" })),
     datalist("dl-dept", depts),
@@ -420,8 +426,12 @@ function renderForm() {
         stepper(() => m.days, v => { m.days = v; }, 0, 365, "복용 일수"), h("span", {}, "일분"))))) : null,
     datalist("dl-med", medNames),
     h("div", { class: "chips" },
-      h("button", { class: "chip", type: "button", onclick: () => { d.meds.push({ name: "", dose: "1정", perDay: 3, days: 3 }); renderForm(); const el = $("f-med-" + (d.meds.length - 1)); if (el) el.focus(); } }, "약 추가"),
-      prev && prev.meds && prev.meds.length ? h("button", { class: "chip", type: "button", onclick: () => { d.meds = d.meds.concat(JSON.parse(JSON.stringify(prev.meds))); renderForm(); toast(mmdd(prev.date) + " 처방 " + prev.meds.length + "가지를 가져왔습니다."); } }, "지난 처방 복사 (" + mmdd(prev.date) + ")") : null)));
+      h("button", { class: "chip", id: "medAdd", type: "button", "aria-expanded": String(ui.medAdd), onclick: () => { ui.medAdd = !ui.medAdd; renderForm(); } }, "약 추가"),
+      prev && prev.meds && prev.meds.length ? h("button", { class: "chip", type: "button", onclick: () => { d.meds = d.meds.concat(JSON.parse(JSON.stringify(prev.meds))); renderForm(); toast(mmdd(prev.date) + " 처방 " + prev.meds.length + "가지를 가져왔습니다."); } }, "지난 처방 복사 (" + mmdd(prev.date) + ")") : null),
+    ui.medAdd ? h("div", { class: "photo", id: "medPanel", "aria-busy": String(!!ui.reading) },
+      hasKey ? [h("span", { class: "hint" }, "약봉투나 약 영수증에서 약 이름, 복용법, 약값을 읽습니다. 이름과 주민번호가 보이는 부분은 피해서 찍으세요."), picker("med", "사진에서 읽기"), photoStatus("med")]
+        : [h("span", { class: "hint" }, "Google API 키를 등록하면 약봉투와 약 영수증 사진을 읽을 수 있습니다."), keyLink()],
+      h("button", { class: "link", id: "medManual", type: "button", style: "align-self:flex-start", onclick: () => { d.meds.push({ name: "", dose: "1정", perDay: 3, days: 3 }); renderForm(); const el = $("f-med-" + (d.meds.length - 1)); if (el) el.focus(); } }, "직접 입력")) : null));
   body.push(h("div", { class: "two" }, field("f-costH", "병원비 (원)", "costHospital", { inputmode: "numeric", placeholder: "0" }), field("f-costP", "약값 (원)", "costPharmacy", { inputmode: "numeric", placeholder: "0" })));
   const base = isDate(d.date) ? d.date : todayStr();
   body.push(h("div", { class: "field" }, h("label", { for: "f-next" }, "다음 예약"),
@@ -430,9 +440,12 @@ function renderForm() {
     h("div", { class: "chips" }, ["재진", "검사", "결과 확인"].map(p => h("button", { class: "chip", type: "button", onclick: () => { d.nextPurpose = p; $("f-purpose").value = p; } }, p))),
     h("input", { id: "f-purpose", type: "text", placeholder: "예약 목적", "aria-label": "예약 목적", value: d.nextPurpose, oninput: e => { d.nextPurpose = e.target.value; } })));
   body.push(field("f-memo", "메모", "memo", { area: true, placeholder: "의사 설명, 주의 사항 등" }));
+  const keepTop = $("formBody").scrollTop;
   $("formBody").replaceChildren(...body);
+  $("formBody").scrollTop = keepTop;
 }
 const SAMPLE_PROMPT = '첨부한 사진은 한국 병원이나 약국의 영수증, 약봉투, 처방전입니다. 사진에 실제로 적힌 내용만 읽어 아래 형식의 JSON 객체 하나만 답하세요. 보이지 않는 값은 null로, 약이 없으면 빈 배열로 두고, 추측해서 채우지 마세요. 환자 이름이나 주민등록번호 같은 개인 식별 정보는 답에 넣지 마세요.\n{"date":"YYYY-MM-DD 또는 null","hospital":"병원이나 의원 이름 또는 null","dept":"진료과 또는 null","doctor":"의사 이름 또는 null","costHospital":병원에서 환자가 낸 금액(원, 숫자) 또는 null,"costPharmacy":약국에서 환자가 낸 금액(원, 숫자) 또는 null,"meds":[{"name":"약 이름","dose":"1회 용량, 예: 1정","perDay":하루 복용 횟수(숫자),"days":복용 일수(숫자)}]}';
+const MED_PROMPT = '첨부한 사진은 한국 약국의 약제비 영수증, 약봉투, 복약 안내문 또는 처방전입니다. 사진에 실제로 적힌 내용만 읽어 아래 형식의 JSON 객체 하나만 답하세요. 보이지 않는 값은 null로, 약 이름이 없으면 빈 배열로 두고, 추측해서 채우지 마세요. 환자 이름이나 주민등록번호 같은 개인 식별 정보는 답에 넣지 마세요.\n{"costPharmacy":약국에서 환자가 낸 금액(원, 숫자) 또는 null,"meds":[{"name":"약 이름","dose":"1회 용량, 예: 1정","perDay":하루 복용 횟수(숫자) 또는 null,"days":복용 일수(숫자) 또는 null}]}';
 const MAX_PHOTOS = 4;
 function toBase64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = () => rej({ code: "image_rejected" }); r.readAsDataURL(blob); }); }
 async function shrink(file) {
@@ -447,14 +460,13 @@ async function shrink(file) {
   if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type) || file.size > 4500000) throw { code: "image_rejected" };
   return { mime_type: file.type, data: await toBase64(file) };
 }
-const CALL_TIMEOUT = 60000;
+const CALL_TIMEOUT = 30000;
 // 연결이 끊긴 이유를 좁힌다. 사진이나 키 없이 Google 주소에 닿는지만 확인한다.
 async function canReachGoogle() {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
   try { await fetch("https://generativelanguage.googleapis.com/", { mode: "no-cors", cache: "no-store", credentials: "omit", signal: ctl.signal }); return true; } catch { return false; } finally { clearTimeout(timer); }
 }
-const FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
-let lastModel = "";
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
 async function callModel(model, key, parts) {
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
   const call = async withJson => {
@@ -472,20 +484,27 @@ async function callModel(model, key, parts) {
   if (out.res && out.res.status === 400 && !/api key/i.test((out.j && out.j.error && out.j.error.message) || "")) out = await call(false); // 출력 형식 지정을 받지 않는 모델이면 형식 지정 없이 한 번만 다시 요청
   return out;
 }
-async function askGemini(files) {
-  const key = pref.get(KEY_NAME), model = pref.get(MODEL_NAME) || DEFAULT_MODEL;
+// 성공한 모델은 1시간만 기억한다. 그 뒤에는 다시 설정한 모델부터 시도한다
+function recentOk() { const [m, t] = pref.get(LAST_OK_NAME).split("|"); return m && Date.now() - Number(t) < 3600000 ? m : ""; }
+async function askGemini(files, prompt) {
+  const key = pref.get(KEY_NAME);
   if (!key) throw { code: "no_key" };
-  const parts = [{ text: SAMPLE_PROMPT }];
-  for (const f of files) parts.push({ inline_data: await shrink(f) });
-  // 과부하(5xx)면 같은 모델로 한 번 더 시도한 뒤, 다른 안정 모델로 차례로 넘어간다
-  const models = [model, model, ...FALLBACK_MODELS.filter(m => m !== model)];
   if (navigator.onLine === false) throw { code: "offline" };
-  let res, j, fail;
-  for (let i = 0; i < models.length; i++) {
-    if (i === 1) { if (fail && fail.timeout) continue; await new Promise(r => setTimeout(r, 1500)); }
-    ({ res, j, fail } = await callModel(models[i], key, parts));
-    if (res && res.status < 500) { lastModel = models[i]; break; }
+  const parts = [{ text: prompt }];
+  for (const f of files) parts.push({ inline_data: await shrink(f) });
+  // 최근 1시간 안에 성공한 모델부터 시도한다. 붐비거나(5xx) 한도에 걸리면(429) 기다리지 않고 다음 모델로 넘어가고, 모두 안 되면 첫 모델을 한 번 더 시도한다
+  const models = [...new Set([recentOk(), pref.get(MODEL_NAME) || DEFAULT_MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+  let res = null, j = null, fail = null, first = null;
+  for (let i = 0; i <= models.length; i++) {
+    if (i === models.length) { if (fail && fail.timeout) break; await new Promise(r => setTimeout(r, 1500)); }
+    const model = models[i % models.length], out = await callModel(model, key, parts);
+    if (out.fail) { fail = out.fail; continue; }
+    ({ res, j } = out);
+    if (res.ok) { pref.set(LAST_OK_NAME, model + "|" + Date.now()); break; }
+    if (!first) first = out;
+    if (res.status < 500 && res.status !== 429 && res.status !== 404) break;
   }
+  if (first && !(res && res.ok)) ({ res, j } = first);
   if (!res) {
     const kb = Math.round(parts.reduce((n, p) => n + (p.inline_data ? p.inline_data.data.length * 0.75 : 0), 0) / 1024);
     const reach = await canReachGoogle();
@@ -508,26 +527,41 @@ async function askGemini(files) {
   const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
   try { return JSON.parse(raw.slice(a, b + 1)); } catch { throw { code: "empty" }; }
 }
-async function readPhotos(e) {
+async function readPhotos(e, kind) {
   const files = [...e.target.files].slice(0, MAX_PHOTOS); e.target.value = "";
-  if (!files.length) return;
-  const status = $("photoStatus"), label = $("photoLabel");
-  status.textContent = "사진을 읽는 중입니다. 잠시만 기다려 주세요."; label.style.opacity = ".5"; label.style.pointerEvents = "none";
+  const d = ui.form;
+  if (!files.length || !d || ui.reading) return;
+  const token = ui.reading = kind + Date.now(), began = Date.now();
+  // 읽는 동안 입력 화면을 닫거나 다른 진료를 열었으면 결과를 버린다
+  const current = () => ui.form === d && ui.reading === token;
+  const show = msg => { ui.photoMsg[kind] = msg; const el = $("status-" + kind); if (el) el.textContent = msg; };
+  const tick = setInterval(() => { if (current()) show("사진을 읽는 중입니다. " + Math.round((Date.now() - began) / 1000) + "초"); else clearInterval(tick); }, 1000);
+  ui.photoMsg[kind] = "사진을 읽는 중입니다."; renderForm();
+  let done = "";
   try {
-    const r = await askGemini(files);
-    const d = ui.form; if (!d || !r || typeof r !== "object") throw { code: "empty" };
+    const r = await askGemini(files, kind === "med" ? MED_PROMPT : SAMPLE_PROMPT);
+    if (!current()) return;
+    if (!r || typeof r !== "object") throw { code: "empty" };
     const filled = [], str = (x, n) => typeof x === "string" ? x.trim().slice(0, n) : "", num = x => { const n = Math.round(Number(x)); return Number.isFinite(n) && n > 0 ? n : 0; };
     const put = (k, val) => { if (val && !String(d[k] || "").trim()) { d[k] = val; filled.push(k); } };
-    if (isDate(r.date) && !ui.editingId && r.date <= todayStr()) { d.date = r.date; filled.push("date"); }
-    put("hospital", str(r.hospital, 80)); put("dept", str(r.dept, 40)); put("doctor", str(r.doctor, 40));
-    put("costHospital", num(r.costHospital) || ""); put("costPharmacy", num(r.costPharmacy) || "");
-    const meds = (Array.isArray(r.meds) ? r.meds : []).map(m => ({ name: str(m && m.name, 80), dose: str(m && m.dose, 30), perDay: Math.min(num(m && m.perDay), 12), days: Math.min(num(m && m.days), 365) })).filter(m => m.name && !d.meds.some(x => x.name === m.name)).slice(0, 20);
+    if (kind === "visit") {
+      if (isDate(r.date) && !ui.editingId && r.date <= todayStr()) { d.date = r.date; filled.push("date"); }
+      put("hospital", str(r.hospital, 80)); put("dept", str(r.dept, 40)); put("doctor", str(r.doctor, 40));
+      put("costHospital", num(r.costHospital) || "");
+    }
+    put("costPharmacy", num(r.costPharmacy) || "");
+    const found = (Array.isArray(r.meds) ? r.meds : []).map(m => ({ name: str(m && m.name, 80), dose: str(m && m.dose, 30), perDay: Math.min(num(m && m.perDay), 12), days: Math.min(num(m && m.days), 365) })).filter(m => m.name);
+    const meds = found.filter(m => !d.meds.some(x => x.name === m.name)).slice(0, 20);
     d.meds = d.meds.filter(m => m.name.trim()).concat(meds);
-    ui.filled = filled;
-    renderForm();
-    const swapped = lastModel && lastModel !== (pref.get(MODEL_NAME) || DEFAULT_MODEL) ? " 기본 모델이 응답하지 않아 " + lastModel + " 모델로 읽었습니다." : "";
-    $("photoStatus").textContent = filled.length || meds.length ? "약 " + meds.length + "가지와 항목 " + filled.length + "개를 채웠습니다. 틀린 곳이 없는지 확인해 주세요." + swapped : "사진에서 읽을 수 있는 내용을 찾지 못했습니다. 글자가 잘 보이게 다시 찍어 보세요.";
+    ui.filled = [...new Set(ui.filled.concat(filled))];
+    const sec = " (" + Math.round((Date.now() - began) / 1000) + "초)";
+    if (kind === "med") done = meds.length ? "약 " + meds.length + "가지" + (filled.length ? "와 약값을" : "를") + " 채웠습니다. 약 이름과 복용법이 맞는지 확인해 주세요." + sec
+      : found.length ? "사진의 약이 이미 모두 입력되어 있습니다." + (filled.length ? " 약값만 채웠습니다." : "") + sec
+      : filled.length ? "약값만 채웠습니다. 이 사진에는 약 이름이 없습니다. 약봉투를 찍어 보세요." + sec
+      : "사진에서 약 이름을 찾지 못했습니다. 약봉투의 약 목록이 잘 보이게 다시 찍어 보세요.";
+    else done = filled.length || meds.length ? "항목 " + filled.length + "개" + (meds.length ? "와 약 " + meds.length + "가지" : "") + "를 채웠습니다. 틀린 곳이 없는지 확인해 주세요." + sec : "사진에서 새로 채울 내용을 찾지 못했습니다. 글자가 잘 보이게 다시 찍어 보세요.";
   } catch (err) {
+    if (!current()) return;
     const c = err && err.code;
     const msg = c === "bad_key" ? "API 키가 맞지 않습니다. 백업·설정에서 키를 다시 확인하세요."
       : c === "bad_model" ? "설정한 모델 이름을 찾을 수 없습니다. 백업·설정에서 모델 이름을 확인하세요."
@@ -541,8 +575,11 @@ async function readPhotos(e) {
       : c === "busy" ? "Google 서버가 붐벼 여러 모델로 시도했지만 읽지 못했습니다. 잠시 뒤 다시 시도하세요."
       : "사진을 읽지 못했습니다.";
     const extra = (err && err.detail) || (!c && err && err.message ? "앱 오류: " + String(err.message).slice(0, 200) : "");
-    const s = $("photoStatus"); if (s) s.textContent = extra ? msg + " [" + extra + "]" : msg;
-  } finally { const l = $("photoLabel"); if (l) { l.style.opacity = ""; l.style.pointerEvents = ""; } }
+    done = extra ? msg + " [" + extra + "]" : msg;
+  } finally {
+    clearInterval(tick);
+    if (current()) { ui.reading = ""; ui.photoMsg[kind] = done; renderForm(); }
+  }
 }
 $("addVisit").onclick = () => openForm(null);
 $("formCancel").onclick = async () => {
@@ -608,9 +645,9 @@ function renderSettings() {
     sec("사진 읽기", hasKey ? "키 등록됨" : "키 없음",
       h("p", { class: "hint", style: "margin:0" }, "Google AI Studio에서 발급한 Gemini API 키를 넣으면 약봉투와 영수증 사진을 읽어 입력란을 채웁니다. 키는 이 기기에만 저장되고, 사진을 읽을 때 Google로만 전송됩니다."),
       h("div", { class: "field" }, h("label", { for: "g-key" }, "Gemini API 키"), h("input", { id: "g-key", type: "password", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: hasKey ? "등록되어 있습니다. 바꾸려면 새 키 입력" : "AI Studio에서 복사한 키 붙여넣기", style: "width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)" })),
-      h("div", { class: "field" }, h("label", { for: "g-model" }, "모델 이름"), h("input", { id: "g-model", type: "text", autocapitalize: "off", spellcheck: "false", value: pref.get(MODEL_NAME) || DEFAULT_MODEL }), h("span", { class: "hint" }, "Google이 모델을 바꾸면 여기서 새 이름으로 고칩니다.")),
+      h("div", { class: "field" }, h("label", { for: "g-model" }, "모델 이름"), h("input", { id: "g-model", type: "text", autocapitalize: "off", spellcheck: "false", value: pref.get(MODEL_NAME) || DEFAULT_MODEL }), h("span", { class: "hint" }, "붐비면 앱이 다른 모델로 자동으로 넘어갑니다.")),
       h("div", { style: "display:flex;gap:10px" },
-        h("button", { class: "btn primary", type: "button", onclick: () => { const k = $("g-key").value.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, ""), m = $("g-model").value.trim(); if (k && !/^[\x21-\x7E]{10,512}$/.test(k)) { toast("키에 쓸 수 없는 글자가 들어 있습니다. AI Studio에서 키를 다시 복사해 붙여넣어 주세요."); return; } if (k) pref.set(KEY_NAME, k); pref.set(MODEL_NAME, m && m !== DEFAULT_MODEL ? m : ""); toast("저장했습니다."); renderSettings(); if (!$("formSheet").hidden) renderForm(); } }, "저장"),
+        h("button", { class: "btn primary", type: "button", onclick: () => { const k = $("g-key").value.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, ""), m = $("g-model").value.trim(); if (k && !/^[\x21-\x7E]{10,512}$/.test(k)) { toast("키에 쓸 수 없는 글자가 들어 있습니다. AI Studio에서 키를 다시 복사해 붙여넣어 주세요."); return; } if (k) pref.set(KEY_NAME, k); if (m !== (pref.get(MODEL_NAME) || DEFAULT_MODEL)) pref.set(LAST_OK_NAME, ""); pref.set(MODEL_NAME, m && m !== DEFAULT_MODEL ? m : ""); toast("저장했습니다."); renderSettings(); if (!$("formSheet").hidden) renderForm(); } }, "저장"),
         hasKey ? h("button", { class: "btn danger", type: "button", onclick: () => { pref.set(KEY_NAME, ""); toast("키를 지웠습니다."); renderSettings(); if (!$("formSheet").hidden) renderForm(); } }, "키 지우기") : null),
       h("div", { class: "card empty" }, h("b", {}, "사진은 Google로 전송됩니다"), "무료 등급 키로 보낸 사진은 Google이 서비스 개선에 쓰고 사람이 검토할 수 있습니다. 결제를 연결한 유료 등급 키는 개선에 쓰지 않습니다. 어느 쪽이든 이름과 주민번호가 보이는 부분은 빼고 찍으세요. 저장된 진료 기록은 전송되지 않습니다.")));
 }
